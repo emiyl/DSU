@@ -1,8 +1,6 @@
 #include <dsu/dsu_server.h>
-#include <av/av_codecs.h>
 #include "../app/platform.h"
 #include "../app/sdl_display.h"
-#include "../app/av_playback.h"
 #include "../app/controller.h"
 
 #include <SDL.h>
@@ -22,7 +20,6 @@
 struct AppPlatform {
     SdlDisplay *display;
     SDL_GameController *controller;
-    AppAvPlayback *av;
     DsuServerConfig config;
     char ip_address[INET_ADDRSTRLEN];
     bool running;
@@ -132,8 +129,8 @@ AppPlatform *app_platform_create(void)
     AppPlatform *platform = calloc(1, sizeof(*platform));
     if (!platform)
         return NULL;
-    if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO |
-            SDL_INIT_GAMECONTROLLER | SDL_INIT_TIMER) < 0) {
+    if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER |
+            SDL_INIT_TIMER) < 0) {
         SDL_Log("SDL_Init failed: %s", SDL_GetError());
         free(platform);
         return NULL;
@@ -145,14 +142,6 @@ AppPlatform *app_platform_create(void)
         free(platform);
         return NULL;
     }
-    platform->av = app_av_playback_create(platform->display, false, NULL);
-    if (!platform->av) {
-        sdl_display_destroy(platform->display);
-        SDL_Quit();
-        free(platform);
-        return NULL;
-    }
-
     strcpy(platform->ip_address, "127.0.0.1");
     find_local_ipv4(platform->ip_address, sizeof(platform->ip_address));
     uint32_t server_id = (uint32_t)(SDL_GetPerformanceCounter() ^
@@ -178,7 +167,6 @@ void app_platform_destroy(AppPlatform *platform)
         return;
     if (platform->controller)
         SDL_GameControllerClose(platform->controller);
-    app_av_playback_destroy(platform->av);
     sdl_display_destroy(platform->display);
     SDL_Quit();
     free(platform);
@@ -218,13 +206,6 @@ void app_platform_stop_network(AppPlatform *platform)
     (void)platform;
 }
 
-bool app_platform_attach_server(AppPlatform *platform, DsuServer *server)
-{
-    (void)platform;
-    (void)server;
-    return true;
-}
-
 bool app_platform_server_config(AppPlatform *platform,
     DsuServerConfig *config)
 {
@@ -250,27 +231,12 @@ void app_platform_update_controller(AppPlatform *platform,
 {
     SDL_GameControllerUpdate();
     update_controller_state(controller, platform->controller);
-}
-
-const DsuAvCapabilities *app_platform_av_capabilities(
-    const AppPlatform *platform)
-{
-    return app_av_playback_capabilities(platform->av);
-}
-
-const DsuAvCallbacks *app_platform_av_callbacks(const AppPlatform *platform)
-{
-    return app_av_playback_callbacks(platform->av);
-}
-
-void *app_platform_av_context(AppPlatform *platform)
-{
-    return platform->av;
-}
-
-void app_platform_poll_media(AppPlatform *platform)
-{
-    app_av_playback_poll(platform->av);
+    for (unsigned i = 0; i < 2; ++i)
+        sdl_display_touch(platform->display, i,
+            &controller->touches[i].active,
+            &controller->touches[i].id,
+            &controller->touches[i].x,
+            &controller->touches[i].y);
 }
 
 void app_platform_render_status(AppPlatform *platform, const DsuServer *server,
@@ -279,8 +245,7 @@ void app_platform_render_status(AppPlatform *platform, const DsuServer *server,
     sdl_display_status(platform->display, server, controller, "Desktop SDL",
         platform->ip_address,
         ((uint64_t)controller->button_masks[0] << 8) |
-            controller->button_masks[1],
-        "NOT AVAILABLE");
+            controller->button_masks[1]);
 }
 
 void app_platform_sleep(AppPlatform *platform)

@@ -15,11 +15,11 @@
 struct SdlDisplay {
     SDL_Window *window;
     SDL_Renderer *renderer;
-    SDL_Texture *video_texture;
-    int video_width;
-    int video_height;
-    bool has_video;
     bool running;
+    SDL_FingerID finger_ids[2];
+    bool finger_active[2];
+    uint16_t touch_x[2];
+    uint16_t touch_y[2];
 };
 
 static const uint8_t font_5x7[][7] = {
@@ -101,39 +101,9 @@ void sdl_display_destroy(SdlDisplay *display)
 {
     if (!display)
         return;
-    SDL_DestroyTexture(display->video_texture);
     SDL_DestroyRenderer(display->renderer);
     SDL_DestroyWindow(display->window);
     free(display);
-}
-
-void sdl_display_frame(SdlDisplay *display, AvCodecs *codecs,
-    const AvDecodedFrame *frame)
-{
-    if (!display || !frame)
-        return;
-    if (display->video_width != frame->width ||
-        display->video_height != frame->height ||
-        !display->video_texture) {
-        SDL_DestroyTexture(display->video_texture);
-        display->video_texture = SDL_CreateTexture(display->renderer,
-            SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STREAMING,
-            frame->width, frame->height);
-        display->video_width = frame->width;
-        display->video_height = frame->height;
-    }
-    if (!display->video_texture)
-        return;
-    uint8_t *pixels;
-    int pitch;
-    if (SDL_LockTexture(display->video_texture, NULL,
-            (void **)&pixels, &pitch) < 0)
-        return;
-    bool scaled = av_codecs_scale_to_rgba(codecs, frame, pixels, pitch,
-        frame->width, frame->height);
-    SDL_UnlockTexture(display->video_texture);
-    if (scaled)
-        display->has_video = true;
 }
 
 static void draw_text(SDL_Renderer *renderer, int x, int y,
@@ -163,16 +133,12 @@ static void draw_text(SDL_Renderer *renderer, int x, int y,
 
 void sdl_display_status(SdlDisplay *display, const DsuServer *server,
     const DsuControllerState *controller, const char *platform_name,
-    const char *ip_address, uint64_t raw_buttons,
-    const char *microphone_status)
+    const char *ip_address, uint64_t raw_buttons)
 {
     if (!display)
         return;
     SDL_SetRenderDrawColor(display->renderer, 20, 23, 29, 255);
-    if (!display->has_video)
-        SDL_RenderClear(display->renderer);
-    else
-        SDL_RenderCopy(display->renderer, display->video_texture, NULL, NULL);
+    SDL_RenderClear(display->renderer);
 
     SDL_SetRenderDrawColor(display->renderer, 8, 10, 14, 220);
     SDL_Rect panel = {24, 24, 820, 330};
@@ -190,9 +156,9 @@ void sdl_display_status(SdlDisplay *display, const DsuServer *server,
         controller->connected ? "CONTROLLER CONNECTED" :
             "CONTROLLER DISCONNECTED");
     snprintf(lines[5], sizeof(lines[5]),
-        "DSU-AV   : %s - MICROPHONE %s",
-        dsu_server_av_is_active(server) ? "SESSION ACTIVE" : "READY",
-        microphone_status);
+        "TOUCH    : %s",
+        controller->touches[0].active || controller->touches[1].active ?
+            "ACTIVE" : "INACTIVE");
     snprintf(lines[6], sizeof(lines[6]),
         "SENT     : %" PRIu32 "  BUTTONS : %016" PRIx64,
         server->packets_sent, raw_buttons);
@@ -204,28 +170,57 @@ void sdl_display_status(SdlDisplay *display, const DsuServer *server,
     SDL_RenderPresent(display->renderer);
 }
 
-bool sdl_display_has_video(const SdlDisplay *display)
-{
-    return display && display->has_video;
-}
-
-void sdl_display_clear_video(SdlDisplay *display)
-{
-    if (!display)
-        return;
-    SDL_DestroyTexture(display->video_texture);
-    display->video_texture = NULL;
-    display->video_width = 0;
-    display->video_height = 0;
-    display->has_video = false;
-}
-
 bool sdl_display_process_events(SdlDisplay *display)
 {
     SDL_Event event;
     while (SDL_PollEvent(&event)) {
         if (event.type == SDL_QUIT)
             display->running = false;
+        else if (event.type == SDL_FINGERDOWN ||
+            event.type == SDL_FINGERUP ||
+            event.type == SDL_FINGERMOTION) {
+            SDL_TouchFingerEvent *finger = &event.tfinger;
+            unsigned slot = 2;
+            for (unsigned i = 0; i < 2; ++i) {
+                if (display->finger_active[i] &&
+                    display->finger_ids[i] == finger->fingerId) {
+                    slot = i;
+                    break;
+                }
+            }
+            if (finger->type == SDL_FINGERDOWN && slot == 2) {
+                for (unsigned i = 0; i < 2; ++i) {
+                    if (!display->finger_active[i]) {
+                        slot = i;
+                        break;
+                    }
+                }
+            }
+            if (slot < 2) {
+                if (finger->type == SDL_FINGERUP) {
+                    display->finger_active[slot] = false;
+                } else {
+                    display->finger_active[slot] = true;
+                    display->finger_ids[slot] = finger->fingerId;
+                    display->touch_x[slot] =
+                        (uint16_t)(finger->x * 65535.0f);
+                    display->touch_y[slot] =
+                        (uint16_t)(finger->y * 65535.0f);
+                }
+            }
+        }
     }
     return display->running;
+}
+
+bool sdl_display_touch(const SdlDisplay *display, unsigned index,
+    bool *active, uint8_t *id, uint16_t *x, uint16_t *y)
+{
+    if (!display || index >= 2)
+        return false;
+    *active = display->finger_active[index];
+    *id = (uint8_t)(display->finger_ids[index] & 0xff);
+    *x = display->touch_x[index];
+    *y = display->touch_y[index];
+    return true;
 }

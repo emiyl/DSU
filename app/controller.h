@@ -29,6 +29,12 @@ typedef struct {
     uint64_t buttons;
     bool home;
     bool touch;
+    struct {
+        bool active;
+        uint8_t id;
+        uint16_t x;
+        uint16_t y;
+    } touches[2];
     int32_t left_x;
     int32_t left_y;
     int32_t right_x;

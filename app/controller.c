@@ -32,7 +32,15 @@ void app_controller_to_dsu(const AppControllerInput *input,
     memset(output, 0, sizeof(*output));
     output->connected = input->connected;
     output->home_button = input->home;
-    output->touch_button = input->touch;
+    output->touch_button = 0;
+    for (unsigned i = 0; i < 2; ++i) {
+        output->touches[i].active = input->touches[i].active;
+        output->touches[i].id = input->touches[i].id;
+        output->touches[i].x = input->touches[i].x;
+        output->touches[i].y = input->touches[i].y;
+        if (input->touches[i].active)
+            output->touch_button = 1;
+    }
     output->left_stick_x = axis_to_dsu(input->left_x);
     output->left_stick_y = axis_to_dsu(input->left_y);
     output->right_stick_x = axis_to_dsu(input->right_x);

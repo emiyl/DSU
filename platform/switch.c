@@ -1,5 +1,4 @@
 #include <dsu/dsu_server.h>
-#include "switch_av.h"
 #include "../app/platform.h"
 #include "../app/sdl_display.h"
 #include "../app/controller.h"
@@ -27,7 +26,6 @@ struct AppPlatform {
     HidSixAxisSensorHandle motion_handles[MOTION_HANDLES];
     char ip_address[INET_ADDRSTRLEN];
     DsuServerConfig config;
-    SwitchAv *media;
     bool socket_initialized;
     bool nifm_initialized;
     uint64_t frame;
@@ -149,7 +147,6 @@ void app_platform_destroy(AppPlatform *platform)
 {
     if (!platform)
         return;
-    switch_av_destroy(platform->media);
     sdl_display_destroy(platform->display);
     for (unsigned i = 0; i < MOTION_HANDLES; ++i) {
         if (platform->motion_handles[i].type_value != 0)
@@ -199,12 +196,6 @@ bool app_platform_server_config(AppPlatform *platform,
     return true;
 }
 
-bool app_platform_attach_server(AppPlatform *platform, DsuServer *server)
-{
-    platform->media = switch_av_create(server, platform->display);
-    return platform->media != NULL;
-}
-
 bool app_platform_running(AppPlatform *platform)
 {
     if (!appletMainLoop())
@@ -237,31 +228,14 @@ const char *app_platform_name(const AppPlatform *platform)
 void app_platform_update_controller(AppPlatform *platform,
     AppControllerInput *controller)
 {
-    uint64_t buttons_down = padGetButtonsDown(&platform->pad);
-    switch_av_handle_input(platform->media, buttons_down);
     update_controller_state(controller, &platform->pad,
         platform->motion_handles, &platform->controller_buttons);
-}
-
-const DsuAvCapabilities *app_platform_av_capabilities(
-    const AppPlatform *platform)
-{
-    return switch_av_capabilities(platform->media);
-}
-
-const DsuAvCallbacks *app_platform_av_callbacks(const AppPlatform *platform)
-{
-    return switch_av_callbacks(platform->media);
-}
-
-void *app_platform_av_context(AppPlatform *platform)
-{
-    return platform->media;
-}
-
-void app_platform_poll_media(AppPlatform *platform)
-{
-    switch_av_poll(platform->media);
+    for (unsigned i = 0; i < 2; ++i)
+        sdl_display_touch(platform->display, i,
+            &controller->touches[i].active,
+            &controller->touches[i].id,
+            &controller->touches[i].x,
+            &controller->touches[i].y);
 }
 
 void app_platform_render_status(AppPlatform *platform, const DsuServer *server,
@@ -270,8 +244,7 @@ void app_platform_render_status(AppPlatform *platform, const DsuServer *server,
     (void)platform->frame++;
     sdl_display_status(platform->display, server, controller,
         DSU_SWITCH_PLATFORM_NAME, platform->ip_address,
-        platform->controller_buttons,
-        "HOLD A TO ENABLE OR MUTE");
+        platform->controller_buttons);
 }
 
 void app_platform_sleep(AppPlatform *platform)
