@@ -15,6 +15,7 @@
 #include <unistd.h>
 
 #define DSU_PROTOCOL_VERSION 1001
+#define DSU_DECLARED_HEADER_SIZE 16
 #define DSU_HEADER_SIZE 20
 #define DSU_MAX_PACKET_SIZE 1280
 #define DSU_MAX_CLIENTS 4
@@ -187,6 +188,14 @@ bool dsu_server_init(DsuServer *server, const DsuServerConfig *config)
         close(fd);
         return false;
     }
+#ifdef SO_REUSEADDR
+    int reuse_address = 1;
+    if (setsockopt(fd, SOL_SOCKET, SO_REUSEADDR,
+            &reuse_address, sizeof(reuse_address)) < 0) {
+        close(fd);
+        return false;
+    }
+#endif
     struct sockaddr_in bind_address = {
         .sin_family = AF_INET,
         .sin_port = htons(DSU_PORT),
@@ -194,6 +203,8 @@ bool dsu_server_init(DsuServer *server, const DsuServerConfig *config)
     };
     if (bind(fd, (const struct sockaddr *)&bind_address,
             sizeof(bind_address)) < 0) {
+        fprintf(stderr, "DSU: could not bind UDP port %d: %s\n",
+            DSU_PORT, strerror(errno));
         close(fd);
         return false;
     }
@@ -232,9 +243,9 @@ void dsu_server_expire_clients(DsuServer *server)
 static void handle_version(DsuServer *server,
     const struct sockaddr_in *source)
 {
-    uint8_t packet[DSU_HEADER_SIZE + 2] = {0};
+    uint8_t packet[DSU_HEADER_SIZE + 4] = {0};
     write_u16_le(packet + DSU_HEADER_SIZE, DSU_PROTOCOL_VERSION);
-    finish_packet(packet, server->server_id, DSU_MSG_VERSION, 2);
+    finish_packet(packet, server->server_id, DSU_MSG_VERSION, 4);
     send_packet(server, source, packet, sizeof(packet));
 }
 
@@ -306,10 +317,14 @@ void dsu_server_poll(DsuServer *server, const DsuControllerState *state)
         uint16_t payload_length = read_u16_le(packet + 6);
         if (payload_length < 4 ||
             payload_length > DSU_MAX_PACKET_SIZE - 16 ||
-            (size_t)received < (size_t)DSU_HEADER_SIZE + payload_length)
+            (size_t)received <
+                (size_t)DSU_DECLARED_HEADER_SIZE + payload_length)
             continue;
-        size_t packet_length = DSU_HEADER_SIZE + payload_length;
-        if (packet_crc32(packet, packet_length) != read_u32_le(packet + 8))
+        size_t packet_length =
+            (size_t)DSU_DECLARED_HEADER_SIZE + payload_length;
+        uint32_t received_crc = read_u32_le(packet + 8);
+        uint32_t calculated_crc = packet_crc32(packet, packet_length);
+        if (calculated_crc != received_crc)
             continue;
         uint32_t type = read_u32_le(packet + 16);
         const uint8_t *payload = packet + DSU_HEADER_SIZE;
